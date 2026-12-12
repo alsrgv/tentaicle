@@ -68,7 +68,7 @@ func (host *Host) serve(ctx context.Context, wire Wire, location, device string,
 	}
 	switch start.Action {
 	case "list":
-		data, err := json.Marshal(host.Sessions())
+		data, err := json.Marshal(host.sessions(true))
 		if err != nil {
 			return err
 		}

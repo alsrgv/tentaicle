@@ -58,6 +58,24 @@ func sessionProcesses(root int) []int {
 	return result
 }
 
+func foregroundProcessNames(_ *os.File, session int) []string {
+	leader, err := unix.SysctlKinfoProc("kern.proc.pid", session)
+	if err != nil || leader.Eproc.Tpgid <= 0 {
+		return nil
+	}
+	processes, err := unix.SysctlKinfoProcSlice("kern.proc.pgrp", int(leader.Eproc.Tpgid))
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, process := range processes {
+		if process.Eproc.Tdev == leader.Eproc.Tdev {
+			names = append(names, unix.ByteSliceToString(process.Proc.P_comm[:]))
+		}
+	}
+	return names
+}
+
 func reparentedProcessAlive(pid int) bool { return syscall.Kill(pid, 0) == nil }
 
 func loginShell(account *user.User) string {

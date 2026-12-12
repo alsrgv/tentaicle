@@ -74,10 +74,12 @@ var sessionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 var errTakenOver = errors.New("terminal taken over by another client")
 
 type SessionInfo struct {
-	ID      string    `json:"id"`
-	Name    string    `json:"name,omitempty"`
-	Created time.Time `json:"created"`
-	State   string    `json:"state"`
+	ID        string    `json:"id"`
+	Name      string    `json:"name,omitempty"`
+	Created   time.Time `json:"created"`
+	State     string    `json:"state"`
+	Default   bool      `json:"default,omitempty"`
+	AgentType string    `json:"agent_type,omitempty"`
 }
 
 func (host *Host) Close() {
@@ -142,10 +144,14 @@ func (host *Host) find(target string) *runningProgram {
 }
 
 func (host *Host) Sessions() []SessionInfo {
+	return host.sessions(false)
+}
+
+func (host *Host) sessions(detectAgents bool) []SessionInfo {
 	host.mu.Lock()
-	defer host.mu.Unlock()
 	host.prune()
 	result := make([]SessionInfo, 0, len(host.runs))
+	active := make(map[string]*Session)
 	for _, run := range host.runs {
 		info := run.info
 		info.State = "detached"
@@ -153,6 +159,10 @@ func (host *Host) Sessions() []SessionInfo {
 		case <-run.done:
 			info.State = "exited"
 		default:
+			if detectAgents {
+				info.Default = info.ID == host.defaultID
+				active[info.ID] = run.session
+			}
 			if run.subscriber != nil {
 				info.State = "attached " + run.subscriber.location
 			} else if run.resume != nil && time.Now().Before(run.resume.until) {
@@ -160,6 +170,12 @@ func (host *Host) Sessions() []SessionInfo {
 			}
 		}
 		result = append(result, info)
+	}
+	host.mu.Unlock()
+	for i := range result {
+		if session := active[result[i].ID]; session != nil {
+			result[i].AgentType = session.foregroundAgent()
+		}
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Created.Before(result[j].Created) })
 	return result

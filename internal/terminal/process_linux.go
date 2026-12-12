@@ -23,24 +23,63 @@ func sessionProcesses(session int) []int {
 		if err != nil {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "stat"))
-		if err != nil {
-			continue
-		}
-		end := strings.LastIndexByte(string(data), ')')
-		if end == -1 {
-			continue
-		}
-		fields := strings.Fields(string(data)[end+1:])
-		if len(fields) < 4 || fields[0] == "Z" {
-			continue
-		}
-		sid, err := strconv.Atoi(fields[3])
-		if err == nil && sid == session {
+		if stat := readProcessStat(entry.Name()); stat.session == session {
 			result = append(result, pid)
 		}
 	}
 	return result
+}
+
+type processStat struct {
+	name           string
+	group, session int
+}
+
+func readProcessStat(pid string) processStat {
+	data, err := os.ReadFile(filepath.Join("/proc", pid, "stat"))
+	if err != nil {
+		return processStat{}
+	}
+	stat := string(data)
+	start, end := strings.IndexByte(stat, '('), strings.LastIndexByte(stat, ')')
+	if start < 0 || end <= start {
+		return processStat{}
+	}
+	fields := strings.Fields(stat[end+1:])
+	if len(fields) < 4 || fields[0] == "Z" {
+		return processStat{}
+	}
+	group, _ := strconv.Atoi(fields[2])
+	session, _ := strconv.Atoi(fields[3])
+	return processStat{name: stat[start+1 : end], group: group, session: session}
+}
+
+func foregroundProcessNames(pty *os.File, session int) []string {
+	raw, err := pty.SyscallConn()
+	if err != nil {
+		return nil
+	}
+	var group int
+	if err := raw.Control(func(fd uintptr) {
+		group, _ = unix.IoctlGetInt(int(fd), unix.TIOCGPGRP)
+	}); err != nil || group <= 0 {
+		return nil
+	}
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, entry := range entries {
+		if _, err := strconv.Atoi(entry.Name()); err != nil {
+			continue
+		}
+		stat := readProcessStat(entry.Name())
+		if stat.session == session && stat.group == group {
+			names = append(names, stat.name)
+		}
+	}
+	return names
 }
 
 func loginShell(account *user.User) string {

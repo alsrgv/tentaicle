@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -ne 2 || -z ${1:-} || -z ${2:-} ]]; then
-  printf 'Usage: %s MACHINE AGENT_TYPE\n' "${0##*/}" >&2
+if [[ $# -lt 1 || $# -gt 2 || -z $1 ]]; then
+  printf 'Usage: %s MACHINE [AGENT_TYPE]\n' "${0##*/}" >&2
   exit 2
 fi
 
@@ -20,4 +20,4 @@ exec herdr plugin pane open --plugin tentaicle.remote --entrypoint connect \
   --placement tab --focus \
   --env "TENTAICLE_BIN=$tentaicle" \
   --env "TENTAICLE_MACHINE=$1" \
-  --env "HERDR_AGENT=$2"
+  --env "HERDR_AGENT=${2:-}"

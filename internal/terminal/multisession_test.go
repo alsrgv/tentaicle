@@ -6,11 +6,80 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestSessionListReportsOnlyForegroundAgent(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("agent refuses root")
+	}
+	if runtime.GOOS != "linux" {
+		t.Skip("fixture depends on Linux process names")
+	}
+	binary, err := os.ReadFile("/bin/sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	codex := filepath.Join(t.TempDir(), "codex")
+	if err := os.WriteFile(codex, binary, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	host := NewHost(ctx, Program{Path: "/bin/bash", Args: []string{"--noprofile", "--norc", "-i"}})
+	defer host.Close()
+	remote, _, stop := startRemoteTest(ctx, host, "desktop")
+	defer stop()
+	start := Start{Term: "xterm", Size: Size{Rows: 24, Cols: 80}}
+	if kind, _, err := request(ctx, remote, start); err != nil || kind != frameReady {
+		t.Fatalf("create default session: %d, %v", kind, err)
+	}
+	list := func() SessionInfo {
+		t.Helper()
+		wire, done, stop := startRemoteTest(ctx, host, "desktop")
+		defer stop()
+		sessions, err := RequestSessions(ctx, wire, Start{Action: "list"})
+		if err != nil || len(sessions) != 1 || !sessions[0].Default {
+			t.Fatalf("default session list: %+v, %v", sessions, err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		return sessions[0]
+	}
+
+	quoted := "'" + strings.ReplaceAll(codex, "'", "'\\''") + "'"
+	background := fmt.Sprintf("%s 60 & printf '\\nBACKGROUND_READY\\n'\n", quoted)
+	if err := send(ctx, remote, frameInput, []byte(background)); err != nil {
+		t.Fatal(err)
+	}
+	expectOutput(t, ctx, remote, []byte("\r\nBACKGROUND_READY\r\n"))
+	if session := list(); session.AgentType != "" {
+		t.Fatalf("background agent appeared in the session list: %+v", session)
+	}
+	if err := send(ctx, remote, frameInput, []byte(quoted+" 60\n")); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if session := list(); session.AgentType == "codex" {
+			break
+		}
+		select {
+		case <-time.After(20 * time.Millisecond):
+		case <-ctx.Done():
+			t.Fatal("foreground Codex was absent from the session list")
+		}
+	}
+	if session := host.Sessions()[0]; session.AgentType != "" {
+		t.Fatalf("agent type leaked into coordinator inventory: %+v", session)
+	}
+}
 
 func TestLocalAndRemoteSessionTakeover(t *testing.T) {
 	if os.Geteuid() == 0 {

@@ -31,15 +31,23 @@ directly.
 
 ## Show a remote coding agent in the sidebar
 
-From the checkout, pass the enrolled machine name and the Herdr agent type.
-The launcher opens a new tab, and the plugin uses the machine name as the
-agent's display label in the sidebar.
+From the checkout, pass the enrolled machine name. The launcher opens a new
+tab and uses the machine name as the agent's display label in the sidebar.
+When the default remote session already has a recognized agent in the
+foreground, the plugin passes its type to Herdr for status detection.
 
 ```sh
-./scripts/herdr-connect.sh work codex
+./scripts/herdr-connect.sh work
+./scripts/herdr-connect.sh work codex  # override detection
 ```
 
-Use `claude` for Claude Code. The launcher uses the checkout's
+Use `claude` for an explicit Claude Code hint. With an older remote agent,
+an unrecognized process, or a shell prompt, the tab opens as a normal
+terminal. Detection runs when opening the tab. Reopen it to pick up a
+different foreground agent. `tentaicle sessions --json work` includes an
+`agent_type` for each session where Tentaicle recognizes the foreground agent.
+
+The launcher uses the checkout's
 `bin/tentaicle` when available and otherwise uses the plugin's PATH. Set
 `TENTAICLE_BIN` to select a different executable.
 

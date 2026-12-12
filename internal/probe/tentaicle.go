@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/thepaulm/tentaicle/internal/auth"
 	"github.com/thepaulm/tentaicle/internal/terminal"
@@ -28,7 +29,7 @@ const tentaicleUsage = `usage: tentaicle login [flags]
        tentaicle machines [flags]
        tentaicle doctor [flags] [machine]
        tentaicle connect [flags] [machine]
-       tentaicle sessions [--json] <machine>
+       tentaicle sessions [--json | --agent-type] <machine>
        tentaicle attach [--takeover] <machine> <session>
        tentaicle terminate <machine> <session>
        tentaicle devices [flags]
@@ -105,6 +106,10 @@ func tentaicleCommand(ctx context.Context, args []string, logger *log.Logger) er
 	approver := flags.String("approver-email", "", "Google email to approve this agent enrollment (defaults to the signed-in account)")
 	replace := flags.Bool("replace", false, "explicitly replace a machine after browser approval")
 	jsonOutput := flags.Bool("json", false, "output listings as JSON")
+	var agentType bool
+	if command == "sessions" {
+		flags.BoolVar(&agentType, "agent-type", false, "print the recognized agent type in the default session")
+	}
 	takeover := flags.Bool("takeover", false, "take over an attached session")
 	newSession := flags.Bool("new", false, "create a new session when connecting")
 	inhibit := flags.Bool("inhibit-sleep", false, "inhibit idle sleep while the agent runs")
@@ -144,6 +149,9 @@ func tentaicleCommand(ctx context.Context, args []string, logger *log.Logger) er
 	}
 	if *newSession && command != "connect" {
 		return errors.New("--new requires connect")
+	}
+	if agentType && *jsonOutput {
+		return errors.New("choose either --json or --agent-type")
 	}
 	if local {
 		if *stateDir == "" {
@@ -401,6 +409,25 @@ func tentaicleCommand(ctx context.Context, args []string, logger *log.Logger) er
 	case "sessions":
 		options.machine = flags.Arg(0)
 		options.request = terminal.Start{Action: "list"}
+		if agentType {
+			ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			var sessions []terminal.SessionInfo
+			options.sessionResult = &sessions
+			if err := runRegistry(ctx, options, logger); err != nil {
+				return err
+			}
+			for _, session := range sessions {
+				if session.Default {
+					if kind := terminal.SupportedAgentType(session.AgentType); kind != "" {
+						_, err := fmt.Fprintln(os.Stdout, kind)
+						return err
+					}
+					break
+				}
+			}
+			return nil
+		}
 	case "attach":
 		options.machine = flags.Arg(0)
 		options.request = terminal.Start{Action: "attach", Target: flags.Arg(1), Takeover: *takeover}

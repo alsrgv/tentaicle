@@ -49,9 +49,12 @@ fi
 if [[ -n ${HERDR_PANE_ID:-} ]]; then
     "${HERDR_BIN_PATH:-herdr}" pane report-metadata "$HERDR_PANE_ID" \
         --source tentaicle.remote --display-agent "$machine" >/dev/null 2>&1 || true
+    if [[ -z ${HERDR_AGENT:-} ]] && hint=$("$tentaicle" sessions --agent-type -- "$machine" 2>/dev/null); then
+        export HERDR_AGENT="$hint"
+    fi
 fi
 
-"$tentaicle" connect "$machine"
+"$tentaicle" connect -- "$machine"
 status=$?
 if (( status != 0 )); then
     pause_after_error
