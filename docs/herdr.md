@@ -2,8 +2,8 @@
 
 The Tentaicle plugin opens a remote terminal in a local Herdr tab or split.
 The remote runs a Tentaicle agent, and the local Tentaicle client uses your
-existing Google-approved login. Each enrolled agent provides one persistent
-terminal with one attached client at a time.
+existing Google-approved login. Each enrolled agent can host multiple persistent
+terminal sessions with one attached client per session.
 
 ## Set up the plugin
 
@@ -67,15 +67,33 @@ reattach.
 To open a pane directly into a Codex or Claude alias, configure the remote
 agent to [launch the alias through your shell](terminal-test.md#launch-an-alias-directly).
 
+## Create a fresh session in a new tab
+
+```sh
+./scripts/herdr-connect.sh --new work codex
+```
+
+The new session runs the remote's configured program. If that program is a
+shell, run `codex` in the new tab. Pass the agent type to enable Herdr status
+detection for the fresh session.
+
+Use `--name` to customize the tab title and sidebar label.
+
+```sh
+./scripts/herdr-connect.sh --new --name "Work review" work codex
+```
+
 ## Leave and reconnect
 
 Close the Tentaicle pane to disconnect while leaving the remote shell running.
-Open another Tentaicle pane for the same machine to resume it. If you detach
-the entire Herdr client, the pane stays open in Herdr's background server and
-keeps its remote connection. Running `exit` in the remote shell ends that shell.
+Open another Tentaicle pane for the same machine to resume its default session.
+For sessions created with `--new`, find the session ID with
+`tentaicle sessions <machine>` and use `tentaicle attach <machine> <session>`.
+If you detach the entire Herdr client, the pane stays open in Herdr's
+background server and keeps its remote connection. Running `exit` in the
+remote shell ends that shell.
 
-The plugin uses local Herdr tabs and splits. Treat each enrolled agent as a
-single remote terminal. Keep the remote agent running to preserve its shell.
+Keep the remote agent running to preserve its sessions.
 
 ## Expert option for fixed targets
 
