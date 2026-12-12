@@ -71,7 +71,7 @@ func TestDetachAndNetworkLossPreserveShell(t *testing.T) {
 	defer host.Close()
 	first := attachHost(t, ctx, host)
 	// Wait for the command output before detaching, so shell setup is complete.
-	if _, err := io.WriteString(first.master, "export TENTAICLE_PERSIST=kept; cd /tmp; sleep 300 & TENTAICLE_JOB=$!; printf '\\n\\033[2K\\033[32mREPLAY_COLOR\\033[0m\\nFIRST_PID:%s\\nFIRST_DONE\\n' \"$$\"\n"); err != nil {
+	if _, err := io.WriteString(first.master, "export TENTAICLE_PERSIST=kept; cd /tmp; sleep 300 & TENTAICLE_JOB=$!; printf '\\n\\033[2K\\033[32mREPLAY_COLOR\\033[0m\\nFIRST_PID:%s\\n\\033[>4;2m\\033[?1003;1006h\\nFIRST_DONE\\n' \"$$\"\n"); err != nil {
 		t.Fatal(err)
 	}
 	output := expectTTY(t, first.master, "\r\nFIRST_DONE\r\n")
@@ -83,6 +83,7 @@ func TestDetachAndNetworkLossPreserveShell(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.wait(t, ctx, 0)
+	expectTTY(t, first.master, "\x1b[>4;0m\x1b[?1003l\x1b[?1006l")
 	state, err := term.GetState(int(first.slave.Fd()))
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +103,9 @@ func TestDetachAndNetworkLossPreserveShell(t *testing.T) {
 	replayed := bytes.Index(output, []byte("\x1b[2K\x1b[32mREPLAY_COLOR\x1b[0m"))
 	if cleared < 0 || replayed <= cleared {
 		t.Fatal("reattachment did not replay display controls on a clean screen")
+	}
+	if bytes.Contains(output, []byte("\x1b[>4;2m")) || bytes.Contains(output, []byte("\x1b[?1003;1006h")) {
+		t.Fatal("reattachment replayed input mode changes")
 	}
 	if !bytes.Contains(output, append([]byte("SECOND_PID:"), pid[1]...)) || !bytes.Contains(output, []byte("STATE:kept\r\n")) || !bytes.Contains(output, []byte("DIR:/tmp\r\n")) || !bytes.Contains(output, []byte("\r\nJOB_ALIVE\r\n")) {
 		t.Fatalf("shell state did not survive detach: %q", output)

@@ -5,23 +5,27 @@ import (
 	"strings"
 )
 
-// The local terminal applies keyboard mode commands in forwarded PTY output.
+// The local terminal applies input mode commands in forwarded PTY output.
 // When the client disconnects, the remote app can stay running and never send
 // its matching cleanup commands to this terminal.
-type keyboardModes struct {
-	parser    replayFilter
-	sequence  [32]byte
-	length    int
-	main, alt keyboardStack
-	altScreen string
+type terminalModes struct {
+	parser          replayFilter
+	sequence        [64]byte
+	length          int
+	main, alt       keyboardStack
+	altScreen       string
+	modifyOtherKeys bool
+	mouse           [len(mouseModes)]bool
 }
+
+var mouseModes = [...]string{"9", "1000", "1001", "1002", "1003", "1005", "1006", "1015", "1016"}
 
 type keyboardStack struct {
 	pushes int
 	set    bool
 }
 
-func (m *keyboardModes) observe(output []byte) {
+func (m *terminalModes) observe(output []byte) {
 	for _, value := range output {
 		previous := m.parser.state
 		m.parser.step(value)
@@ -41,13 +45,19 @@ func (m *keyboardModes) observe(output []byte) {
 	}
 }
 
-func (m *keyboardModes) csi(sequence string) {
+func (m *terminalModes) csi(sequence string) {
 	if len(sequence) < 2 {
 		return
 	}
 	parameters, final := sequence[:len(sequence)-1], sequence[len(sequence)-1]
 	if modes, ok := strings.CutPrefix(parameters, "?"); ok && (final == 'h' || final == 'l') {
 		for mode := range strings.SplitSeq(modes, ";") {
+			for i, mouseMode := range mouseModes {
+				if mode == mouseMode {
+					m.mouse[i] = final == 'h'
+					break
+				}
+			}
 			switch mode {
 			case "47", "1047", "1049":
 				if final == 'h' && m.altScreen == "" {
@@ -58,6 +68,12 @@ func (m *keyboardModes) csi(sequence string) {
 			}
 		}
 		return
+	}
+	switch sequence {
+	case ">4;1m", ">4;2m", ">4;3m":
+		m.modifyOtherKeys = true
+	case ">4;0m", ">4n":
+		m.modifyOtherKeys = false
 	}
 	if final != 'u' {
 		return
@@ -91,10 +107,24 @@ func (s keyboardStack) restore() string {
 	return output
 }
 
-func (m *keyboardModes) restore() string {
-	main := m.main.restore()
-	if m.altScreen != "" {
-		return m.alt.restore() + "\x1b[?" + m.altScreen + "l" + main
+func (m *terminalModes) restore() string {
+	var output strings.Builder
+	if m.parser.state != vtGround {
+		// Cancel a partial escape or control string before writing cleanup.
+		output.WriteByte(0x18)
 	}
-	return main
+	if m.modifyOtherKeys {
+		output.WriteString("\x1b[>4;0m")
+	}
+	for i, mode := range mouseModes {
+		if m.mouse[i] {
+			output.WriteString("\x1b[?" + mode + "l")
+		}
+	}
+	if m.altScreen != "" {
+		output.WriteString(m.alt.restore())
+		output.WriteString("\x1b[?" + m.altScreen + "l")
+	}
+	output.WriteString(m.main.restore())
+	return output.String()
 }

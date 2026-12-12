@@ -218,7 +218,7 @@ func TestTerminalRestoredOnConnectionLoss(t *testing.T) {
 	t.Cleanup(func() { cancel(); workers.Wait() })
 	go func() {
 		defer workers.Done()
-		agentDone <- terminal.Serve(ctx, agent.terminal, terminal.Program{Path: "/bin/sh", Args: []string{"-c", "echo READY_FOR_LOSS; sleep 30"}})
+		agentDone <- terminal.Serve(ctx, agent.terminal, terminal.Program{Path: "/bin/sh", Args: []string{"-c", "printf '\\033[>4;2m\\033[?1003;1006hREADY_FOR_LOSS'; sleep 30"}})
 	}()
 	go func() { defer workers.Done(); clientDone <- terminal.Client(ctx, client.terminal, slave, slave) }()
 	expectTTY(t, master, "READY_FOR_LOSS")
@@ -238,6 +238,7 @@ func TestTerminalRestoredOnConnectionLoss(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatal("terminal not restored after connection loss")
 	}
+	expectTTY(t, master, "\x1b[>4;0m\x1b[?1003l\x1b[?1006l")
 }
 
 func TestTerminalOutputBackpressurePreservesBytes(t *testing.T) {

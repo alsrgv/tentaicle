@@ -66,9 +66,9 @@ func ClientSession(ctx context.Context, wire Wire, input, output *os.File, start
 		return err
 	}
 	defer unix.FcntlInt(uintptr(outFD), unix.F_SETFL, flags)
-	var keyboard keyboardModes
+	var modes terminalModes
 	defer func() {
-		if restore := keyboard.restore(); restore != "" {
+		if restore := modes.restore(); restore != "" {
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 			defer cancel()
 			_ = writeTerminal(cleanupCtx, outFD, []byte(restore), nil)
@@ -175,14 +175,14 @@ func ClientSession(ctx context.Context, wire Wire, input, output *os.File, start
 				if !ok || len(frame.payload) < counterSize {
 					return errors.New("invalid terminal output offset")
 				}
-				if err := writeTerminal(ctx, outFD, frame.payload[counterSize:], keyboard.observe); err != nil {
+				if err := writeTerminal(ctx, outFD, frame.payload[counterSize:], modes.observe); err != nil {
 					return err
 				}
 				if err := resilient.outputRendered(ctx, binary.BigEndian.Uint64(frame.payload)); err != nil {
 					return err
 				}
 			case frameOutput:
-				if err := writeTerminal(ctx, outFD, frame.payload, keyboard.observe); err != nil {
+				if err := writeTerminal(ctx, outFD, frame.payload, modes.observe); err != nil {
 					return err
 				}
 			case frameExit:
