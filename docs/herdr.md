@@ -31,10 +31,20 @@ directly.
 
 ## Show a remote coding agent in the sidebar
 
-Herdr sees the local Tentaicle process in a remote pane. When you know the
-remote terminal is running Codex, tell Herdr to use its Codex screen detection
-for that pane. The plugin uses the selected Tentaicle name as the agent's
-display label in the Herdr sidebar.
+From the checkout, pass the enrolled machine name and the Herdr agent type.
+The launcher opens a new tab, and the plugin uses the machine name as the
+agent's display label in the sidebar.
+
+```sh
+./scripts/herdr-connect.sh work codex
+```
+
+Use `claude` for Claude Code. The launcher uses the checkout's
+`bin/tentaicle` when available and otherwise uses the plugin's PATH. Set
+`TENTAICLE_BIN` to select a different executable.
+
+To choose the machine interactively, open the picker with the agent type
+you expect to run on the remote.
 
 ```sh
 herdr plugin pane open --plugin tentaicle.remote --entrypoint connect \
