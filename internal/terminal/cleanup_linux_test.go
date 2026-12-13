@@ -36,8 +36,14 @@ func TestCloseKillsForegroundJobAndUnblocksPTY(t *testing.T) {
 	if time.Since(start) > 7*time.Second {
 		t.Fatal("cleanup exceeded grace window")
 	}
-	if reparentedProcessAlive(child) {
-		t.Fatal("foreground/background child survived cleanup")
+	// SIGKILL delivery is asynchronous. Allow the child to leave the process
+	// table or become a zombie after Close has signaled it.
+	deadline := time.Now().Add(time.Second)
+	for reparentedProcessAlive(child) {
+		if time.Now().After(deadline) {
+			t.Fatal("foreground/background child survived cleanup")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	select {
 	case <-readDone:

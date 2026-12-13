@@ -15,6 +15,14 @@ import (
 	"time"
 )
 
+func TestForegroundAgentFixture(t *testing.T) {
+	if filepath.Base(os.Args[0]) != "codex" {
+		return
+	}
+	fmt.Print("\nFOREGROUND_READY\n")
+	time.Sleep(60 * time.Second)
+}
+
 func TestSessionListReportsOnlyForegroundAgent(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("agent refuses root")
@@ -22,7 +30,11 @@ func TestSessionListReportsOnlyForegroundAgent(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("fixture depends on Linux process names")
 	}
-	binary, err := os.ReadFile("/bin/sleep")
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.ReadFile(executable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +67,8 @@ func TestSessionListReportsOnlyForegroundAgent(t *testing.T) {
 	}
 
 	quoted := "'" + strings.ReplaceAll(codex, "'", "'\\''") + "'"
-	background := fmt.Sprintf("%s 60 & printf '\\nBACKGROUND_READY\\n'\n", quoted)
+	command := quoted + " -test.run=^TestForegroundAgentFixture$"
+	background := command + " >/dev/null & printf '\\nBACKGROUND_READY\\n'\n"
 	if err := send(ctx, remote, frameInput, []byte(background)); err != nil {
 		t.Fatal(err)
 	}
@@ -63,9 +76,10 @@ func TestSessionListReportsOnlyForegroundAgent(t *testing.T) {
 	if session := list(); session.AgentType != "" {
 		t.Fatalf("background agent appeared in the session list: %+v", session)
 	}
-	if err := send(ctx, remote, frameInput, []byte(quoted+" 60\n")); err != nil {
+	if err := send(ctx, remote, frameInput, []byte(command+"\n")); err != nil {
 		t.Fatal(err)
 	}
+	expectOutput(t, ctx, remote, []byte("\r\nFOREGROUND_READY\r\n"))
 	for {
 		if session := list(); session.AgentType == "codex" {
 			break
