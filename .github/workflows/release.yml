@@ -31,24 +31,58 @@ jobs:
             GOOS="${target%-*}" GOARCH="${target#*-}" ./scripts/build.sh "bin/$target"
             tar -czf "bin/github-release/tentaicle-$target.tar.gz" -C "bin/$target" tentaicle
           done
-          cd bin/github-release
-          sha256sum tentaicle-*.tar.gz > SHA256SUMS
+      - name: Include signed Android APK
+        shell: bash
+        run: |
+          ref="refs/heads/release-assets/$GITHUB_REF_NAME"
+          if git ls-remote --exit-code origin "$ref" >/dev/null; then
+            git fetch --depth=1 --no-tags origin "$ref"
+            source_commit=$(git show FETCH_HEAD:SOURCE_COMMIT)
+            if [[ "$source_commit" != "$(git rev-parse HEAD)" ]]; then
+              echo "The staged Android APK was built from a different source commit." >&2
+              exit 1
+            fi
+            apk=bin/github-release/tentaicle-android.apk
+            git show FETCH_HEAD:tentaicle-android.apk > "$apk"
+            unzip -tq "$apk"
+          else
+            status=$?
+            if [[ "$status" != 2 ]]; then
+              exit "$status"
+            fi
+          fi
+      - name: Checksum release artifacts
+        working-directory: bin/github-release
+        shell: bash
+        run: |
+          assets=(tentaicle-*.tar.gz)
+          if [[ -f tentaicle-android.apk ]]; then
+            assets+=(tentaicle-android.apk)
+          fi
+          sha256sum "${assets[@]}" > SHA256SUMS
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+        working-directory: bin/github-release
         shell: bash
         run: |
           tag="$GITHUB_REF_NAME"
+          assets=(tentaicle-*.tar.gz SHA256SUMS)
+          notes='Download the archive for your operating system and CPU. The `tentaicle` executable runs both the client and the remote agent. Verify your download against `SHA256SUMS`.'
+          if [[ -f tentaicle-android.apk ]]; then
+            assets+=(tentaicle-android.apk)
+            notes+=" The Android APK is available for sideloading."
+          fi
           if draft=$(gh release view "$tag" --json isDraft --jq .isDraft); then
             if [[ "$draft" == false ]]; then
               exit 0
             fi
           else
             gh release create "$tag" --verify-tag --draft --generate-notes \
-              --notes 'Download the archive for your operating system and CPU. The `tentaicle` executable runs both the client and the remote agent. Verify your download against `SHA256SUMS`.'
+              --notes "$notes"
           fi
-          gh release upload "$tag" bin/github-release/tentaicle-*.tar.gz bin/github-release/SHA256SUMS --clobber
+          gh release upload "$tag" "${assets[@]}" --clobber
           gh release edit "$tag" --draft=false
 
   coordinator:

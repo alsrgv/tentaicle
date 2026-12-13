@@ -25,6 +25,12 @@ awk -v archive="$archive" '$2 == archive' SHA256SUMS | shasum -a 256 -c &&
 Make sure `$HOME/.local/bin` is on your `PATH`. Install `tentaicle` on both
 the computer you connect from and each remote.
 
+## Mobile app
+
+The Flutter app for Android and iOS signs in through your Tentaicle registry,
+lists machines and sessions, and opens an interactive terminal. See the
+[mobile setup guide](mobile/README.md).
+
 ## Build from source
 
 Build with Go 1.26 or newer.
