@@ -23,8 +23,10 @@ development team in the Runner target in Xcode.
 1. Enter the registry URL and tap **Sign in with Google**, then **Copy code and
    open browser**. Paste the code on the approval page and approve the mobile
    device. Return to the app to finish signing in.
-2. Select an online machine and an existing session. **New session** starts a
-   shell on the selected machine.
+2. Select an online machine and an existing session. Use **Take over** if the
+   session is already attached. Confirming disconnects the other client and
+   keeps the session running. **New session** starts a shell on the selected
+   machine.
 3. Tap the console or keyboard icon to type. The toolbar includes Ctrl+C,
    Escape, Tab, and arrow keys.
 4. Tap **×** in the console to detach and return to sessions. The remote shell

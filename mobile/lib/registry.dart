@@ -78,6 +78,13 @@ class Session {
   final String id;
   final String name;
   final String state;
+
+  bool get needsTakeover => switch (state) {
+    'attached locally' ||
+    'attached remotely' ||
+    'reconnecting remotely' => true,
+    _ => false,
+  };
 }
 
 class Registry {

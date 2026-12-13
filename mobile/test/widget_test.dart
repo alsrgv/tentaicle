@@ -12,6 +12,7 @@ class _Registry extends Registry {
   bool signedIn = false;
   bool loggedOut = false;
   bool failNextPoll = false;
+  String sessionState = 'detached';
   int started = 0;
   int polled = 0;
 
@@ -60,7 +61,7 @@ class _Registry extends Registry {
       Session({
         'id': 'build-shell',
         'name': 'Build shell',
-        'state': 'detached',
+        'state': sessionState,
       }),
     ];
   }
@@ -75,6 +76,48 @@ class _Registry extends Registry {
 }
 
 void main() {
+  testWidgets('requires confirmation before taking over a session', (
+    tester,
+  ) async {
+    final registry = _Registry()..sessionState = 'attached locally';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SessionScreen(
+          registry: registry,
+          machine: Machine({
+            'name': 'workstation',
+            'online': true,
+            'mode': 'terminal',
+          }),
+          onRevoked: () => fail('unexpected revocation'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('attached locally'), findsOneWidget);
+
+    await tester.tap(find.text('Take over'));
+    await tester.pumpAndSettle();
+    expect(find.text('Take over session?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ConsoleScreen), findsNothing);
+
+    await tester.tap(find.text('Take over'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Take over'));
+    await tester.pumpAndSettle();
+    final console = tester.widget<ConsoleScreen>(find.byType(ConsoleScreen));
+    expect(console.takeover, isTrue);
+    expect(console.session?.id, 'build-shell');
+
+    await tester.tap(find.byTooltip('Back to sessions'));
+    await tester.pumpAndSettle();
+    registry.connected.completeError(const RegistryException('Closed'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sessions'), findsOneWidget);
+  });
+
   testWidgets(
     'keeps the same approval through a socket error and checks on resume',
     (tester) async {

@@ -17,6 +17,7 @@ class _Channel extends Fake implements RTCDataChannel {
 
   final frames = <Uint8List>[];
   final inputReceived = Completer<void>();
+  String? startError;
 
   @override
   Future<int> getBufferedAmount() async => 0;
@@ -34,7 +35,8 @@ class _Channel extends Fake implements RTCDataChannel {
       case (2, 1):
         receive([2, 3]); // Authorization accepted.
       case (1, 1):
-        receive([1, 5]); // Session attached.
+        final error = startError;
+        receive(error == null ? [1, 5] : [1, 7, ...utf8.encode(error)]);
       case (1, 2):
         inputReceived.complete();
         // The UTF-8 rune arrives across two output frames.
@@ -194,6 +196,50 @@ class _Registry extends Registry {
 }
 
 void main() {
+  for (final error in [
+    null,
+    'session already attached; use --takeover to attach anyway',
+    'session is waiting for its remote client; use --takeover to attach anyway',
+  ]) {
+    test(
+      error == null
+          ? 'sends an explicit takeover'
+          : 'reports a takeover conflict: $error',
+      () async {
+        final registry = _Registry();
+        await registry.signAnswer();
+        final peer = _Peer(finishGathering: true);
+        peer.channel.startError = error;
+        final result = Completer<ConsoleEndReason?>();
+        final connection = ConsoleConnection(
+          registry: registry,
+          machine: Machine({
+            'name': 'office',
+            'online': true,
+            'mode': 'terminal',
+          }),
+          session: Session({'id': 'build-shell', 'state': 'attached remotely'}),
+          takeover: error == null,
+          createPeer: (_) async => peer,
+          onReady: () => result.complete(null),
+          onOutput: (_) {},
+          onEnd: (_, reason) => result.complete(reason),
+        );
+        addTearDown(connection.close);
+        await connection.start();
+        expect(
+          await result.future.timeout(const Duration(seconds: 1)),
+          error == null ? null : ConsoleEndReason.takeoverRequired,
+        );
+        final frame = peer.channel.frames[1];
+        final start = jsonDecode(utf8.decode(frame.sublist(2))) as Json;
+        expect(start['action'], 'attach');
+        expect(start['target'], 'build-shell');
+        expect(start['takeover'], error == null ? true : null);
+      },
+    );
+  }
+
   test(
     'renderer error still closes signaling and bounds native cleanup',
     () async {
@@ -278,6 +324,7 @@ void main() {
         final start = jsonDecode(utf8.decode(frames[1].sublist(2))) as Json;
         expect(start['action'], 'attach');
         expect(start['target'], 'build-shell');
+        expect(start.containsKey('takeover'), isFalse);
         expect(start['size'], {'cols': 98, 'rows': 37});
         expect(utf8.decode(frames[3].sublist(2)), 'echo ok\r');
         expect(output.toString(), '☃');

@@ -26,6 +26,8 @@ abstract final class _TerminalFrame {
   static const detached = 11;
 }
 
+enum ConsoleEndReason { ended, unauthorized, takeoverRequired }
+
 class ConsoleConnection {
   ConsoleConnection({
     required this.registry,
@@ -34,10 +36,12 @@ class ConsoleConnection {
     required this.onReady,
     required this.onOutput,
     required this.onEnd,
+    this.takeover = false,
     this.onProgress,
     this.gatheringTimeout = const Duration(seconds: 8),
     Future<RTCPeerConnection> Function(Json)? createPeer,
-  }) : _createPeer = createPeer ?? createPeerConnection {
+  }) : assert(!takeover || session != null),
+       _createPeer = createPeer ?? createPeerConnection {
     _decoder = const Utf8Decoder(allowMalformed: true).startChunkedConversion(
       _OutputSink((text) {
         if (!_closed && !_detaching) onOutput(text);
@@ -48,9 +52,10 @@ class ConsoleConnection {
   final Registry registry;
   final Machine machine;
   final Session? session;
+  final bool takeover;
   final void Function() onReady;
   final void Function(String) onOutput;
-  final void Function(String, bool unauthorized) onEnd;
+  final void Function(String, ConsoleEndReason) onEnd;
   final void Function(String)? onProgress;
   final Duration gatheringTimeout;
   final Future<RTCPeerConnection> Function(Json) _createPeer;
@@ -269,6 +274,7 @@ class ConsoleConnection {
                 'lang': 'en_US.UTF-8',
                 'action': session == null ? 'new' : 'attach',
                 if (session != null) 'target': session!.id,
+                if (session != null && takeover) 'takeover': true,
               }),
             ),
           ),
@@ -300,9 +306,20 @@ class ConsoleConnection {
           final code = ByteData.sublistView(payload).getUint32(0);
           _complete(_TerminalFrame.exitAck, 'Session exited ($code).');
         case _TerminalFrame.error:
+          final error = utf8.decode(payload, allowMalformed: true);
+          // Existing agents send these attachment conflicts as text frames.
+          final occupied = switch (error) {
+            'session already attached; use --takeover to attach anyway' ||
+            'session is waiting for its remote client; use --takeover to attach anyway' =>
+              true,
+            _ => false,
+          };
           _complete(
             _TerminalFrame.detached,
-            utf8.decode(payload, allowMalformed: true),
+            error,
+            reason: !_ready && session != null && !takeover && occupied
+                ? ConsoleEndReason.takeoverRequired
+                : ConsoleEndReason.ended,
           );
         case _TerminalFrame.detached:
           if (!_detaching || payload.isNotEmpty) throw const FormatException();
@@ -445,12 +462,16 @@ class ConsoleConnection {
     }
   }
 
-  void _complete(int receipt, String message) {
+  void _complete(
+    int receipt,
+    String message, {
+    ConsoleEndReason reason = ConsoleEndReason.ended,
+  }) {
     _ending = true;
     unawaited(() async {
       await _terminal(receipt);
       await _drain();
-      if (!_closed && !_detaching) onEnd(message, false);
+      if (!_closed && !_detaching) onEnd(message, reason);
       await close();
     }());
   }
@@ -469,7 +490,12 @@ class ConsoleConnection {
   void _fail(Object error) {
     if (_closed || _ending) return;
     if (!_detaching) {
-      onEnd(displayError(error), error is RegistryException && error.denied);
+      onEnd(
+        displayError(error),
+        error is RegistryException && error.denied
+            ? ConsoleEndReason.unauthorized
+            : ConsoleEndReason.ended,
+      );
     }
     unawaited(close());
   }

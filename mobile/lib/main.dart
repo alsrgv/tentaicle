@@ -535,18 +535,30 @@ class _SessionScreenState extends State<SessionScreen> {
     });
   }
 
-  Future<void> _connect(Session? session) async {
-    await Navigator.of(context).push<void>(
+  Future<void> _connect(Session? session, {bool takeover = false}) async {
+    final takeOver = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => ConsoleScreen(
           registry: widget.registry,
           machine: widget.machine,
           session: session,
+          takeover: takeover,
           onRevoked: widget.onRevoked,
         ),
       ),
     );
-    if (mounted) _refresh();
+    if (!mounted) return;
+    if (takeOver == true && session != null) {
+      await _connect(session, takeover: true);
+    } else {
+      _refresh();
+    }
+  }
+
+  Future<void> _takeOver(Session session) async {
+    if (await _confirmTakeover(context, session) && mounted) {
+      await _connect(session, takeover: true);
+    }
   }
 
   @override
@@ -597,8 +609,15 @@ class _SessionScreenState extends State<SessionScreen> {
               leading: const Icon(Icons.terminal),
               title: Text(session.name),
               subtitle: Text(session.state),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => _connect(session),
+              trailing: session.needsTakeover
+                  ? TextButton(
+                      onPressed: () => _takeOver(session),
+                      child: const Text('Take over'),
+                    )
+                  : const Icon(Icons.chevron_right),
+              onTap: session.needsTakeover
+                  ? () => _takeOver(session)
+                  : () => _connect(session),
             ),
           ),
         ),
@@ -607,6 +626,28 @@ class _SessionScreenState extends State<SessionScreen> {
   );
 }
 
+Future<bool> _confirmTakeover(BuildContext context, Session session) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Take over session?'),
+        content: Text(
+          '${session.name} will keep running. Any other client will be disconnected.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Take over'),
+          ),
+        ],
+      ),
+    ) ??
+    false;
+
 class ConsoleScreen extends StatefulWidget {
   const ConsoleScreen({
     super.key,
@@ -614,12 +655,14 @@ class ConsoleScreen extends StatefulWidget {
     required this.machine,
     required this.session,
     required this.onRevoked,
+    this.takeover = false,
   });
 
   final Registry registry;
   final Machine machine;
   final Session? session;
   final VoidCallback onRevoked;
+  final bool takeover;
 
   @override
   State<ConsoleScreen> createState() => _ConsoleScreenState();
@@ -632,6 +675,7 @@ class _ConsoleScreenState extends State<ConsoleScreen> {
   late final ConsoleConnection _connection;
   bool _ready = false;
   bool _leaving = false;
+  bool _offerTakeover = false;
   String? _status;
 
   @override
@@ -641,6 +685,7 @@ class _ConsoleScreenState extends State<ConsoleScreen> {
       registry: widget.registry,
       machine: widget.machine,
       session: widget.session,
+      takeover: widget.takeover,
       onProgress: (message) {
         if (mounted && !_leaving) setState(() => _status = message);
       },
@@ -656,14 +701,17 @@ class _ConsoleScreenState extends State<ConsoleScreen> {
       onOutput: (text) {
         if (mounted) _terminal.write(text);
       },
-      onEnd: (message, unauthorized) {
+      onEnd: (message, reason) {
         if (!mounted || _leaving) return;
         setState(() {
-          _status = message;
+          _offerTakeover = reason == ConsoleEndReason.takeoverRequired;
+          _status = _offerTakeover
+              ? 'This session is already in use.'
+              : message;
           _ready = false;
         });
         _focus.unfocus();
-        if (unauthorized) widget.onRevoked();
+        if (reason == ConsoleEndReason.unauthorized) widget.onRevoked();
       },
     );
     _terminal.onOutput = _connection.input;
@@ -671,7 +719,16 @@ class _ConsoleScreenState extends State<ConsoleScreen> {
     unawaited(_connection.start());
   }
 
-  Future<void> _leave() async {
+  Future<void> _takeOver() async {
+    final session = widget.session;
+    if (session != null &&
+        await _confirmTakeover(context, session) &&
+        mounted) {
+      await _leave(takeover: true);
+    }
+  }
+
+  Future<void> _leave({bool takeover = false}) async {
     if (_leaving) return;
     setState(() => _leaving = true);
     _focus.unfocus();
@@ -679,7 +736,7 @@ class _ConsoleScreenState extends State<ConsoleScreen> {
       await _connection.detach();
     } finally {
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-        Navigator.of(context).pop();
+        Navigator.of(context).pop(takeover);
       }
     }
   }
@@ -726,6 +783,13 @@ class _ConsoleScreenState extends State<ConsoleScreen> {
                 _leaving
                     ? 'Detaching…'
                     : _status ?? 'Connecting to ${widget.machine.name}…',
+              ),
+            if (_offerTakeover && !_leaving)
+              Center(
+                child: FilledButton(
+                  onPressed: _takeOver,
+                  child: const Text('Take over'),
+                ),
               ),
             Expanded(
               child: TerminalView(
